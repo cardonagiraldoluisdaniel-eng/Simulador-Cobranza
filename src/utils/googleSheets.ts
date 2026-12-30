@@ -70,43 +70,76 @@ const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
 SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
-provider.setCustomParameters({ prompt: 'select_account consent' });
 
 // Access token is cached strictly in memory — never in localStorage or sessionStorage.
+const TOKEN_SAFE_TTL_MS = 55 * 60 * 1000;
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+let cachedAccessTokenExpiresAt = 0;
+let forceConsentOnNextSignIn = false;
+
+export const markSheetsConsentRequired = (): void => {
+  forceConsentOnNextSignIn = true;
+};
 
 export const initSheetsAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void,
+  onTokenExpired?: (user: User) => void,
 ) => {
   return onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
-      if (cachedAccessToken) {
+      const tokenValid =
+        cachedAccessToken !== null && Date.now() < cachedAccessTokenExpiresAt;
+      if (tokenValid && cachedAccessToken) {
         onAuthSuccess?.(user, cachedAccessToken);
       } else if (!isSigningIn) {
         cachedAccessToken = null;
-        onAuthFailure?.();
+        cachedAccessTokenExpiresAt = 0;
+        if (onTokenExpired) {
+          onTokenExpired(user);
+        } else {
+          onAuthFailure?.();
+        }
       }
     } else {
       cachedAccessToken = null;
+      cachedAccessTokenExpiresAt = 0;
       onAuthFailure?.();
     }
   });
 };
 
-export const googleSheetsSignIn = async (): Promise<{
+export const googleSheetsSignIn = async (options?: {
+  forceConsent?: boolean;
+  loginHint?: string;
+}): Promise<{
   user: User;
   accessToken: string;
 }> => {
   try {
     isSigningIn = true;
+    const shouldConsent = Boolean(options?.forceConsent || forceConsentOnNextSignIn);
+    const params: Record<string, string> = {
+      prompt: shouldConsent ? 'select_account consent' : 'select_account',
+    };
+    const hint = options?.loginHint?.trim();
+    if (hint && !shouldConsent) {
+      params.login_hint = hint;
+    }
+    provider.setCustomParameters(params);
+
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('No se pudo obtener el permiso de acceso para Google Sheets.');
+      forceConsentOnNextSignIn = true;
+      throw new Error(
+        'No se pudo obtener el permiso de Google Sheets. Vuelve a intentarlo y marca la casilla de hojas de cálculo.',
+      );
     }
+    forceConsentOnNextSignIn = false;
     cachedAccessToken = credential.accessToken;
+    cachedAccessTokenExpiresAt = Date.now() + TOKEN_SAFE_TTL_MS;
     return { user: result.user, accessToken: cachedAccessToken };
   } finally {
     isSigningIn = false;
@@ -137,6 +170,10 @@ export function formatSheetsAuthError(error: unknown): string {
       return `Esta cuenta de Google fue deshabilitada para la aplicación (${code}).`;
     case 'auth/web-storage-unsupported':
       return `Este navegador tiene bloqueadas las cookies/almacenamiento necesarios para iniciar sesión. Usa Chrome o Edge en modo normal (${code}).`;
+    case 'auth/too-many-requests':
+      return `Demasiados intentos seguidos. Espera unos segundos e inténtalo de nuevo (${code}).`;
+    case 'auth/internal-error':
+      return `Google tuvo un fallo momentáneo al abrir el acceso. Inténtalo de nuevo en un momento (${code}).`;
     default: {
       const detail =
         error instanceof Error && error.message ? ` — ${error.message}` : '';
@@ -147,14 +184,25 @@ export function formatSheetsAuthError(error: unknown): string {
   }
 }
 
-export const getSheetsAccessToken = (): string | null => cachedAccessToken;
+export const getSheetsAccessToken = (): string | null => {
+  if (!cachedAccessToken) return null;
+  if (Date.now() >= cachedAccessTokenExpiresAt) {
+    cachedAccessToken = null;
+    cachedAccessTokenExpiresAt = 0;
+    return null;
+  }
+  return cachedAccessToken;
+};
 
 export const clearSheetsAccessToken = (): void => {
   cachedAccessToken = null;
+  cachedAccessTokenExpiresAt = 0;
 };
 
 export const sheetsLogout = async (): Promise<void> => {
   cachedAccessToken = null;
+  cachedAccessTokenExpiresAt = 0;
+  forceConsentOnNextSignIn = false;
   await auth.signOut();
 };
 
@@ -313,6 +361,7 @@ async function parseSheetsError(response: Response, fallback: string): Promise<S
       lower.includes('access_token_scope_insufficient') ||
       lower.includes('scope')
     ) {
+      markSheetsConsentRequired();
       return new SheetsApiError(
         'Falta marcar la casilla de permiso de Google Sheets al iniciar sesión. Vuelve a conectarte y acepta el permiso de hojas de cálculo.',
         403,

@@ -166,21 +166,94 @@ const DIAL_SUBSTATUS_OPTIONS = [
   'Contesta y cuelga',
 ] as const;
 
+const CALL_DRAFT_STORAGE_KEY = 'jardines_renacer_call_draft_v1';
+
+interface SavedCallDraft {
+  dateKey: string;
+  activeTab?: 'simulator' | 'offer_whatsapp';
+  rawQuota?: string;
+  coveredUntilDate?: string;
+  totalMonthsInput?: string;
+  discountPercent?: number;
+  paymentChannel?: PaymentChannel | null;
+  isWhatsApp?: boolean;
+  clientPhone?: string;
+  clientName?: string;
+  contractNumber?: string;
+  offerTemplateMode?: 'offer36' | ClientMessageMode;
+  deadlineEdited?: boolean;
+  discount3Cuotas?: number | null;
+  discount6Cuotas?: number | null;
+  discount12Cuotas?: number | null;
+  manualSaldoInput?: string;
+  manual3CuotasInput?: string;
+  manual6CuotasInput?: string;
+  manual12CuotasInput?: string;
+  includePrimaOffer?: boolean;
+  incrementObjection?: IncrementObjectionType;
+  manualBeforeInput?: string;
+  manualAfterInput?: string;
+  customObjectionInput?: string;
+}
+
+function getLocalDateKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate(),
+  ).padStart(2, '0')}`;
+}
+
+function loadTodayCallDraft(todayKey: string): SavedCallDraft | null {
+  try {
+    const raw = window.localStorage.getItem(CALL_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedCallDraft;
+    if (!parsed || parsed.dateKey !== todayKey) {
+      window.localStorage.removeItem(CALL_DRAFT_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const today = useMemo(() => new Date(), []);
+  const todayKey = useMemo(() => getLocalDateKey(today), [today]);
+  const initialDraft = useMemo(() => loadTodayCallDraft(todayKey), [todayKey]);
 
-  const [activeTab, setActiveTab] = useState<'simulator' | 'offer_whatsapp'>('simulator');
+  const [activeTab, setActiveTab] = useState<'simulator' | 'offer_whatsapp'>(
+    initialDraft?.activeTab === 'offer_whatsapp' ? 'offer_whatsapp' : 'simulator',
+  );
   const [incrementModalOpen, setIncrementModalOpen] = useState(false);
-  const [rawQuota, setRawQuota] = useState('');
-  const [coveredUntilDate, setCoveredUntilDate] = useState('');
-  const [totalMonthsInput, setTotalMonthsInput] = useState('1');
-  const [discountPercent, setDiscountPercent] = useState<number>(0);
-  const [paymentChannel, setPaymentChannel] = useState<PaymentChannel | null>(null);
-  const [isWhatsApp, setIsWhatsApp] = useState(false);
-  const [clientPhone, setClientPhone] = useState('');
-  const [clientName, setClientName] = useState('');
-  const [contractNumber, setContractNumber] = useState('');
-  const [offerTemplateMode, setOfferTemplateMode] = useState<'offer36' | ClientMessageMode>('offer36');
+  const [rawQuota, setRawQuota] = useState(
+    typeof initialDraft?.rawQuota === 'string' ? initialDraft.rawQuota : '',
+  );
+  const [coveredUntilDate, setCoveredUntilDate] = useState(
+    typeof initialDraft?.coveredUntilDate === 'string' ? initialDraft.coveredUntilDate : '',
+  );
+  const [totalMonthsInput, setTotalMonthsInput] = useState(
+    typeof initialDraft?.totalMonthsInput === 'string' ? initialDraft.totalMonthsInput : '1',
+  );
+  const [discountPercent, setDiscountPercent] = useState<number>(
+    typeof initialDraft?.discountPercent === 'number' ? initialDraft.discountPercent : 0,
+  );
+  const [paymentChannel, setPaymentChannel] = useState<PaymentChannel | null>(
+    initialDraft?.paymentChannel ?? null,
+  );
+  const [isWhatsApp, setIsWhatsApp] = useState(Boolean(initialDraft?.isWhatsApp));
+  const [clientPhone, setClientPhone] = useState(
+    typeof initialDraft?.clientPhone === 'string' ? initialDraft.clientPhone : '',
+  );
+  const [clientName, setClientName] = useState(
+    typeof initialDraft?.clientName === 'string' ? initialDraft.clientName : '',
+  );
+  const [contractNumber, setContractNumber] = useState(
+    typeof initialDraft?.contractNumber === 'string' ? initialDraft.contractNumber : '',
+  );
+  const [offerTemplateMode, setOfferTemplateMode] = useState<'offer36' | ClientMessageMode>(
+    initialDraft?.offerTemplateMode ?? 'offer36',
+  );
   const [advisorName, setAdvisorName] = useState(() => {
     try {
       return window.localStorage.getItem('jardines_renacer_advisor_name_v1') ?? '';
@@ -195,19 +268,43 @@ export default function App() {
       return '16 de diciembre';
     }
   });
-  const [deadlineEdited, setDeadlineEdited] = useState(false);
-  const [discount3Cuotas, setDiscount3Cuotas] = useState<number | null>(10);
-  const [discount6Cuotas, setDiscount6Cuotas] = useState<number | null>(10);
-  const [discount12Cuotas, setDiscount12Cuotas] = useState<number | null>(10);
-  const [manualSaldoInput, setManualSaldoInput] = useState('');
-  const [manual3CuotasInput, setManual3CuotasInput] = useState('');
-  const [manual6CuotasInput, setManual6CuotasInput] = useState('');
-  const [manual12CuotasInput, setManual12CuotasInput] = useState('');
-  const [includePrimaOffer, setIncludePrimaOffer] = useState(true);
-  const [incrementObjection, setIncrementObjection] = useState<IncrementObjectionType>('origin');
-  const [manualBeforeInput, setManualBeforeInput] = useState('');
-  const [manualAfterInput, setManualAfterInput] = useState('');
-  const [customObjectionInput, setCustomObjectionInput] = useState('');
+  const [deadlineEdited, setDeadlineEdited] = useState(Boolean(initialDraft?.deadlineEdited));
+  const [discount3Cuotas, setDiscount3Cuotas] = useState<number | null>(
+    initialDraft?.discount3Cuotas !== undefined ? initialDraft.discount3Cuotas : 10,
+  );
+  const [discount6Cuotas, setDiscount6Cuotas] = useState<number | null>(
+    initialDraft?.discount6Cuotas !== undefined ? initialDraft.discount6Cuotas : 10,
+  );
+  const [discount12Cuotas, setDiscount12Cuotas] = useState<number | null>(
+    initialDraft?.discount12Cuotas !== undefined ? initialDraft.discount12Cuotas : 10,
+  );
+  const [manualSaldoInput, setManualSaldoInput] = useState(
+    typeof initialDraft?.manualSaldoInput === 'string' ? initialDraft.manualSaldoInput : '',
+  );
+  const [manual3CuotasInput, setManual3CuotasInput] = useState(
+    typeof initialDraft?.manual3CuotasInput === 'string' ? initialDraft.manual3CuotasInput : '',
+  );
+  const [manual6CuotasInput, setManual6CuotasInput] = useState(
+    typeof initialDraft?.manual6CuotasInput === 'string' ? initialDraft.manual6CuotasInput : '',
+  );
+  const [manual12CuotasInput, setManual12CuotasInput] = useState(
+    typeof initialDraft?.manual12CuotasInput === 'string' ? initialDraft.manual12CuotasInput : '',
+  );
+  const [includePrimaOffer, setIncludePrimaOffer] = useState(
+    typeof initialDraft?.includePrimaOffer === 'boolean' ? initialDraft.includePrimaOffer : true,
+  );
+  const [incrementObjection, setIncrementObjection] = useState<IncrementObjectionType>(
+    initialDraft?.incrementObjection ?? 'origin',
+  );
+  const [manualBeforeInput, setManualBeforeInput] = useState(
+    typeof initialDraft?.manualBeforeInput === 'string' ? initialDraft.manualBeforeInput : '',
+  );
+  const [manualAfterInput, setManualAfterInput] = useState(
+    typeof initialDraft?.manualAfterInput === 'string' ? initialDraft.manualAfterInput : '',
+  );
+  const [customObjectionInput, setCustomObjectionInput] = useState(
+    typeof initialDraft?.customObjectionInput === 'string' ? initialDraft.customObjectionInput : '',
+  );
   const [copied, setCopied] = useState(false);
   const [copiedOffer, setCopiedOffer] = useState(false);
   const [copiedIncrement, setCopiedIncrement] = useState(false);
@@ -266,6 +363,8 @@ export default function App() {
   const reconnectTimerRef = useRef<number | null>(null);
   const watchdogTimerRef = useRef<number | null>(null);
   const pauseCommitTimerRef = useRef<number | null>(null);
+  const sheetsBannerTimerRef = useRef<number | null>(null);
+  const consecutiveSpeechErrorsRef = useRef(0);
   const callActiveRef = useRef(false);
   const isCallActiveRef = useRef(false);
   const callMutedRef = useRef(false);
@@ -574,9 +673,76 @@ export default function App() {
     deadlineText,
     discount3Cuotas,
     discount6Cuotas,
+    discount12Cuotas,
     manualSaldoInput,
     manual3CuotasInput,
     manual6CuotasInput,
+    manual12CuotasInput,
+    includePrimaOffer,
+    incrementObjection,
+    manualBeforeInput,
+    manualAfterInput,
+    customObjectionInput,
+  ]);
+
+  // Persiste el borrador de la gestión del día (sin tokens) para evitar pérdidas si Chrome suspende la pestaña o se recarga.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const draft: SavedCallDraft = {
+          dateKey: todayKey,
+          activeTab,
+          rawQuota,
+          coveredUntilDate,
+          totalMonthsInput,
+          discountPercent,
+          paymentChannel,
+          isWhatsApp,
+          clientPhone,
+          clientName,
+          contractNumber,
+          offerTemplateMode,
+          deadlineEdited,
+          discount3Cuotas,
+          discount6Cuotas,
+          discount12Cuotas,
+          manualSaldoInput,
+          manual3CuotasInput,
+          manual6CuotasInput,
+          manual12CuotasInput,
+          includePrimaOffer,
+          incrementObjection,
+          manualBeforeInput,
+          manualAfterInput,
+          customObjectionInput,
+        };
+        window.localStorage.setItem(CALL_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+      } catch {
+        // Ignore storage quota or private-mode restrictions.
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    todayKey,
+    activeTab,
+    rawQuota,
+    coveredUntilDate,
+    totalMonthsInput,
+    discountPercent,
+    paymentChannel,
+    isWhatsApp,
+    clientPhone,
+    clientName,
+    contractNumber,
+    offerTemplateMode,
+    deadlineEdited,
+    discount3Cuotas,
+    discount6Cuotas,
+    discount12Cuotas,
+    manualSaldoInput,
+    manual3CuotasInput,
+    manual6CuotasInput,
+    manual12CuotasInput,
     includePrimaOffer,
     incrementObjection,
     manualBeforeInput,
@@ -592,9 +758,21 @@ export default function App() {
 
   useEffect(() => {
     const onWinKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && incrementModalOpen) {
-        setIncrementModalOpen(false);
-        return;
+      if (e.key === 'Escape') {
+        if (sheetsAppendOpen && !sheetsSubmitting) {
+          setSheetsAppendOpen(false);
+          setSheetsAppendError(null);
+          setSheetsAppendNeedsReauth(false);
+          return;
+        }
+        if (sheetsConfigOpen) {
+          setSheetsConfigOpen(false);
+          return;
+        }
+        if (incrementModalOpen) {
+          setIncrementModalOpen(false);
+          return;
+        }
       }
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
       const tgt = e.target as HTMLElement | null;
@@ -621,7 +799,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onWinKeyDown);
     return () => window.removeEventListener('keydown', onWinKeyDown);
-  }, [incrementModalOpen]);
+  }, [incrementModalOpen, sheetsAppendOpen, sheetsConfigOpen, sheetsSubmitting]);
 
   const applyMonthsSelection = (nextMonths: number) => {
     setTotalMonthsInput(String(nextMonths));
@@ -1688,6 +1866,7 @@ export default function App() {
       recognition.onstart = () => {
         if (recognitionRef.current !== recognition) return;
         speechEngineRunningRef.current = true;
+        consecutiveSpeechErrorsRef.current = 0;
         const now = Date.now();
         lastEngineStartedAtRef.current = now;
         lastSpeechEventAtRef.current = now;
@@ -1796,7 +1975,10 @@ export default function App() {
           );
         }
         if (isCallActiveRef.current && !callMutedRef.current && !fatalSpeechErrorRef.current) {
-          scheduleSpeechReconnect(300);
+          consecutiveSpeechErrorsRef.current = Math.min(4, consecutiveSpeechErrorsRef.current + 1);
+          const backoffDelays = [300, 800, 1800, 3500];
+          const delay = backoffDelays[consecutiveSpeechErrorsRef.current - 1] ?? 3500;
+          scheduleSpeechReconnect(delay);
         }
       };
 
@@ -2611,6 +2793,11 @@ export default function App() {
     setSheetsAppendOpen(false);
     setSheetsAppendError(null);
     setSheetsAppendNeedsReauth(false);
+    try {
+      window.localStorage.removeItem(CALL_DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions.
+    }
     if (!isCallActiveRef.current) {
       requestAnimationFrame(() => {
         quotaInputRef.current?.focus();
@@ -2626,10 +2813,17 @@ export default function App() {
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (incrementModalOpen) {
+      if (sheetsAppendOpen && !sheetsSubmitting) {
+        setSheetsAppendOpen(false);
+        setSheetsAppendError(null);
+        setSheetsAppendNeedsReauth(false);
+      } else if (sheetsConfigOpen) {
+        setSheetsConfigOpen(false);
+      } else if (incrementModalOpen) {
         setIncrementModalOpen(false);
       } else {
-        handleClear();
+        // Evitar borrados accidentales durante una llamada: solo desenfoca el campo.
+        event.currentTarget.blur();
       }
     }
   };
@@ -2757,13 +2951,27 @@ export default function App() {
         setSheetsUser(null);
         setSheetsNeedsAuth(true);
       },
+      (rememberedUser) => {
+        // Mantiene visible el correo recordado para renovar el token temporal en 1 clic.
+        setSheetsUser(rememberedUser);
+        setSheetsNeedsAuth(true);
+      },
     );
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      if (sheetsBannerTimerRef.current !== null) {
+        window.clearTimeout(sheetsBannerTimerRef.current);
+      }
+    };
   }, []);
 
   const showSheetsBanner = (message: string, url?: string) => {
+    if (sheetsBannerTimerRef.current !== null) {
+      window.clearTimeout(sheetsBannerTimerRef.current);
+    }
     setSheetsSavedBanner({ text: message, url });
-    window.setTimeout(() => {
+    sheetsBannerTimerRef.current = window.setTimeout(() => {
+      sheetsBannerTimerRef.current = null;
       setSheetsSavedBanner((prev) => (prev?.text === message ? null : prev));
     }, 8000);
   };
@@ -2824,7 +3032,9 @@ export default function App() {
     setSheetsMetaError(null);
     setSheetsAppendError(null);
     try {
-      const result = await googleSheetsSignIn();
+      const result = await googleSheetsSignIn({
+        loginHint: sheetsUser?.email ?? undefined,
+      });
       setSheetsUser(result.user);
       setSheetsNeedsAuth(false);
       setSheetsAppendNeedsReauth(false);
@@ -3324,7 +3534,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
             <span className="hidden lg:inline text-xs text-blue-100/80 whitespace-nowrap">
-              Hoy: {formatShortDateEs(today)} · Esc para limpiar
+              Hoy: {formatShortDateEs(today)} · Alt+N para limpiar
             </span>
             <button
               type="button"

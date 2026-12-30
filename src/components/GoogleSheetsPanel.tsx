@@ -171,6 +171,21 @@ export function GoogleSheetsConfigModal({
                 </p>
               </div>
 
+              {user !== null && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-[#0F2942]">
+                  <span className="truncate">
+                    Cuenta recordada: <strong>{user.email ?? user.displayName}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 underline cursor-pointer shrink-0"
+                  >
+                    Usar otra cuenta
+                  </button>
+                </div>
+              )}
+
               {authNotice && (
                 <div
                   role="alert"
