@@ -113,6 +113,40 @@ export const googleSheetsSignIn = async (): Promise<{
   }
 };
 
+export function formatSheetsAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `Este dominio (${host || 'actual'}) aún no está autorizado en Firebase. Agrégalo en Firebase → Seguridad → Authentication → Configuración → Dominios autorizados (${code}).`;
+    case 'auth/popup-blocked':
+      return `El navegador bloqueó la ventana de Google. Haz clic en el ícono de ventana bloqueada en la barra de direcciones, elige "Permitir siempre ventanas emergentes" para este sitio e inténtalo de nuevo (${code}).`;
+    case 'auth/popup-closed-by-user':
+      return `La ventana de inicio de sesión se cerró antes de terminar. Inténtalo de nuevo y acepta el permiso de Google Sheets (${code}).`;
+    case 'auth/cancelled-popup-request':
+      return `Ya había otra ventana de inicio de sesión abierta. Ciérrala e inténtalo una sola vez (${code}).`;
+    case 'auth/operation-not-allowed':
+      return `El acceso con Google está desactivado en Firebase. Actívalo en Authentication → Método de acceso → Google (${code}).`;
+    case 'auth/network-request-failed':
+      return `No hubo conexión con los servidores de Google. Revisa tu internet o red corporativa e inténtalo de nuevo (${code}).`;
+    case 'auth/user-disabled':
+      return `Esta cuenta de Google fue deshabilitada para la aplicación (${code}).`;
+    case 'auth/web-storage-unsupported':
+      return `Este navegador tiene bloqueadas las cookies/almacenamiento necesarios para iniciar sesión. Usa Chrome o Edge en modo normal (${code}).`;
+    default: {
+      const detail =
+        error instanceof Error && error.message ? ` — ${error.message}` : '';
+      return code
+        ? `No se completó el inicio de sesión (${code})${detail}`
+        : `No se completó el inicio de sesión${detail}. Permite ventanas emergentes e inténtalo de nuevo.`;
+    }
+  }
+}
+
 export const getSheetsAccessToken = (): string | null => cachedAccessToken;
 
 export const clearSheetsAccessToken = (): void => {

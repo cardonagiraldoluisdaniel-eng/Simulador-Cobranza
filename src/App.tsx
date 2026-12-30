@@ -60,6 +60,7 @@ import {
   clearSheetsAccessToken,
   extractSpreadsheetId,
   fetchSpreadsheetMeta,
+  formatSheetsAuthError,
   getSheetsAccessToken,
   googleSheetsSignIn,
   initSheetsAuth,
@@ -2839,10 +2840,12 @@ export default function App() {
       if (sheetsPrefs?.spreadsheetId) {
         await handleLoadSpreadsheetMeta(sheetsPrefs.spreadsheetId, result.accessToken);
       }
-    } catch {
-      setSheetsAuthNotice(
-        'No se completó el inicio de sesión. Permite ventanas emergentes e inténtalo de nuevo.',
-      );
+    } catch (error) {
+      const message = formatSheetsAuthError(error);
+      setSheetsAuthNotice(message);
+      if (sheetsAppendOpen) {
+        setSheetsAppendError(message);
+      }
     } finally {
       setSheetsIsSigningIn(false);
     }
