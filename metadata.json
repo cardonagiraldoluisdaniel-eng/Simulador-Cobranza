@@ -1,0 +1,6 @@
+{
+  "name": "Calculadora de Cuotas — Programas Mmasivos",
+  "description": "Herramienta rápida para asesores de cobranza que calcula el nuevo valor de cuota aplicando los incrementos de la tabla PROGRAMAS MMASIVOS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
