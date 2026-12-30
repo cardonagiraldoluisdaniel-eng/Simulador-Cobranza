@@ -3270,10 +3270,16 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Encabezado azul marino sobrio sin logotipos ni imágenes */}
+      {/* Encabezado azul marino sobrio con logotipo de la app */}
       <header className="bg-[#0F2942] text-white border-b border-[#1A3B5C]">
         <div className="max-w-6xl mx-auto px-5 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3.5">
+            <img
+              src="/app-logo.jpg"
+              alt="Simulador de Cobranza"
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-lg object-cover border border-white/15 shrink-0"
+            />
             <h1 className="text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
               Simulador de Cobranza
             </h1>
