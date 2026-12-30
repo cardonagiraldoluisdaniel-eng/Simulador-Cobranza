@@ -3095,9 +3095,15 @@ export default function App() {
           simulation?.totalMonths === 6 ||
           simulation?.totalMonths === 12) &&
           deadlineEdited));
-    const deadlinePrefix = useDeadlinePrefix
-      ? formatTipificacionDeadlineDate(deadlineText, today)
-      : null;
+    const obsDateMatch =
+      kind === 'agreement'
+        ? observacionesText.match(/Acuerdo\s+De\s+Pago[^:]*:\s*(\d{2}-\d{2}-\d{2})\b/i)
+        : null;
+    const deadlinePrefix = obsDateMatch?.[1]
+      ? obsDateMatch[1]
+      : useDeadlinePrefix
+        ? formatTipificacionDeadlineDate(deadlineText, today)
+        : null;
 
     const paidThroughIso = simulation
       ? (() => {

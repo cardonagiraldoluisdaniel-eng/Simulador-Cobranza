@@ -853,6 +853,16 @@ export function classifyColumnHeader(header: string): TrackingFieldKey {
   const h = normalizeHeaderText(header);
   if (!h) return 'skip';
 
+  // Auto-calculated / reminder / payment-lookup columns must NEVER be overwritten
+  if (
+    /(recordatorio|alerta|semaforo|mensaje whatsapp|envio whatsapp|link whatsapp|url whatsapp|estado whatsapp|formula|\bfechas\b|valor pagado|cantidad de pago|cantidad pago|cant pago|dias restan|vencido hace)/.test(
+      h,
+    ) ||
+    /^mes$/.test(h)
+  ) {
+    return 'skip';
+  }
+
   // Link / comprobante (kept protected by default so automatic formulas/links stay intact)
   if (/(comprobante|evidencia|soporte|recibo|link|url|archivo|adjunto)/.test(h)) {
     return 'linkComprobante';
@@ -881,8 +891,13 @@ export function classifyColumnHeader(header: string): TrackingFieldKey {
     return 'contrato';
   }
 
-  // Teléfono / celular / WhatsApp
-  if (/(telefono|celular|\bcel\b|\btel\b|whatsapp|movil|numero contacto|contacto tel|phone)/.test(h)) {
+  // Teléfono / celular (never match reminder/message WhatsApp columns)
+  if (
+    /(telefono|celular|\bcel\b|\btel\b|movil|numero contacto|contacto tel|phone|numero whatsapp|cel whatsapp|tel whatsapp)/.test(
+      h,
+    ) ||
+    /^whatsapp$/.test(h)
+  ) {
     return 'telefono';
   }
 
@@ -906,7 +921,7 @@ export function classifyColumnHeader(header: string): TrackingFieldKey {
     return 'estadoAcuerdo';
   }
 
-  // Asesor / responsable
+  // Asesor / responsable (note: 'usuario' is double-checked against lookup columns in inspectSheetSchema)
   if (/(asesor|agente|ejecutivo|gestor|responsable|usuario|vendedor|quien gestiona)/.test(h)) {
     return 'asesor';
   }
@@ -1301,12 +1316,137 @@ export async function inspectSheetSchema(
     // Non-fatal; fallback to observed sample values.
   }
 
+  // Detect duplicated headers (e.g., 'Estado del Acuerdo' merged/repeated across A–F)
+  const headerCounts = new Map<string, number>();
+  for (let c = 0; c < maxCol; c += 1) {
+    const norm = normalizeHeaderText(String(headerRow[c] ?? ''));
+    if (norm) headerCounts.set(norm, (headerCounts.get(norm) ?? 0) + 1);
+  }
+
+  // Detect payment-report lookup block (e.g., USUARIO, VALOR PAGADO, CANTIDAD DE PAGO, MES)
+  const hasPaymentLookupBlock = headerRow.some((h) =>
+    /(valor pagado|cantidad de pago|cantidad pago|cant pago)/.test(
+      normalizeHeaderText(String(h ?? '')),
+    ),
+  );
+
+  // Detect canonical Jardines A–I layout even when headers A–F are duplicated or blank
+  const colGField = maxCol >= 9 ? classifyColumnHeader(String(headerRow[6] ?? '')) : 'skip';
+  const colHField = maxCol >= 9 ? classifyColumnHeader(String(headerRow[7] ?? '')) : 'skip';
+  const colIField = maxCol >= 9 ? classifyColumnHeader(String(headerRow[8] ?? '')) : 'skip';
+  const hasDuplicatedAToF = (() => {
+    if (maxCol < 6) return false;
+    const norms = new Set<string>();
+    for (let i = 0; i < 6; i += 1) {
+      norms.add(normalizeHeaderText(String(headerRow[i] ?? '')));
+    }
+    return norms.size <= 3;
+  })();
+  const isCanonicalJardinesLayout =
+    maxCol >= 9 &&
+    colGField === 'fechaLimitePago' &&
+    colHField === 'linkComprobante' &&
+    colIField === 'observaciones' &&
+    hasDuplicatedAToF;
+
+  const canonicalAToFFields: TrackingFieldKey[] = [
+    'fechaGestion',
+    'contrato',
+    'nombreCliente',
+    'telefono',
+    'canalGestion',
+    'estadoAcuerdo',
+  ];
+  const canonicalAToFLabels = [
+    'Fecha Gestión',
+    'Número de Contrato',
+    'Nombre Cliente',
+    'Teléfono',
+    'Canal Gestión',
+    'Estado del Acuerdo',
+  ];
+
+  const classifyColumnBySamples = (samples: string[]): TrackingFieldKey | null => {
+    if (samples.length === 0) return null;
+    const n = samples.length;
+    const ratio = (fn: (s: string) => boolean) =>
+      samples.filter((s) => fn(s.trim())).length / n;
+
+    // Formula/reminder/lookup outputs must be protected
+    if (
+      ratio((s) =>
+        /(⚠️|🚨|#n\/a|#ref!|#value!|enviar cobro|acuerdo vencido|acuerdo en \d+|al d[ií]a \(|recordatorio)/i.test(
+          s,
+        ),
+      ) >= 0.4
+    ) {
+      return 'skip';
+    }
+    if (
+      ratio((s) =>
+        /(ver comprobante|downloads\\|descargas\/|\.(jpe?g|png|pdf|webp)$|^https?:\/\/)/i.test(s),
+      ) >= 0.4
+    ) {
+      return 'linkComprobante';
+    }
+    if (ratio((s) => /^acuerdo de pago|^gesti[oó]n /i.test(s) || s.length >= 45) >= 0.5) {
+      return 'observaciones';
+    }
+    if (
+      ratio((s) =>
+        /^(pendiente comprobante|pago realizado|acepta acuerdo|sin acuerdo|no contesta|buz[oó]n)/i.test(
+          s,
+        ),
+      ) >= 0.5
+    ) {
+      return 'estadoAcuerdo';
+    }
+    if (ratio((s) => /^(whatsapp|v[ií]a telef[oó]nica|llamada|wpp|tel[eé]fono)$/i.test(s)) >= 0.5) {
+      return 'canalGestion';
+    }
+    if (ratio((s) => /^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$|^\d{4}-\d{2}-\d{2}$/.test(s)) >= 0.6) {
+      return 'fechaGestion';
+    }
+    if (
+      ratio((s) => {
+        const digits = s.replace(/\D/g, '');
+        return (digits.length === 10 && digits.startsWith('3')) || s.startsWith('@');
+      }) >= 0.5
+    ) {
+      return 'telefono';
+    }
+    if (
+      ratio((s) =>
+        /^\d{4,10}$/.test(s) ||
+        /^\d{2}CI-\d+$/i.test(s) ||
+        /^(VC|JR|RM)\d+$/i.test(s),
+      ) >= 0.5
+    ) {
+      return 'contrato';
+    }
+    if (
+      ratio((s) =>
+        /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+(\s+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+){1,5}$/.test(s),
+      ) >= 0.5
+    ) {
+      return 'nombreCliente';
+    }
+    return null;
+  };
+
   const overrides = loadSheetColumnOverrides(spreadsheetId, sheetName);
   const columns: DetectedSheetColumn[] = [];
   const usedFields = new Set<TrackingFieldKey>();
 
   for (let c = 0; c < maxCol; c += 1) {
-    const header = String(headerRow[c] ?? '').trim();
+    const rawHeader = String(headerRow[c] ?? '').trim();
+    const normHeader = normalizeHeaderText(rawHeader);
+    const isDuplicateHeader = normHeader.length > 0 && (headerCounts.get(normHeader) ?? 0) > 1;
+    const header =
+      isCanonicalJardinesLayout && c < 6 && isDuplicateHeader
+        ? canonicalAToFLabels[c]
+        : rawHeader;
+
     const samples = sampleRowIndices
       .map((r) => String(allRows[r]?.[c] ?? '').trim())
       .filter(Boolean);
@@ -1320,14 +1460,37 @@ export async function inspectSheetSchema(
       }
     }
     const isFormulaCol = formulaHits >= 1 && sampleRowIndices.length > 0;
+    const isReminderOrLookupHeader =
+      /(recordatorio|alerta|semaforo|mensaje whatsapp|envio whatsapp|link whatsapp|url whatsapp|estado whatsapp|formula|\bfechas\b|valor pagado|cantidad de pago|cantidad pago|cant pago)/.test(
+        normHeader,
+      ) ||
+      /^mes$/.test(normHeader) ||
+      (normHeader === 'usuario' && hasPaymentLookupBlock);
+    const sampleGuess = classifyColumnBySamples(samples);
+    const isLookupSampleCol =
+      sampleGuess === 'skip' &&
+      samples.some((s) =>
+        /(⚠️|🚨|#n\/a|#ref!|#value!|enviar cobro|acuerdo vencido|acuerdo en \d+|al d[ií]a \()/i.test(
+          s,
+        ),
+      );
 
     let fieldKey: TrackingFieldKey;
     if (overrides[c] !== undefined) {
       fieldKey = overrides[c];
-    } else if (isFormulaCol) {
+    } else if (isFormulaCol || isReminderOrLookupHeader || isLookupSampleCol) {
       fieldKey = 'skip';
+    } else if (isCanonicalJardinesLayout && c < 6) {
+      fieldKey = canonicalAToFFields[c];
+    } else if (isDuplicateHeader || !normHeader) {
+      const inferred = sampleGuess ?? 'skip';
+      if (inferred !== 'skip' && inferred !== 'linkComprobante' && usedFields.has(inferred)) {
+        fieldKey = 'skip';
+      } else {
+        fieldKey = inferred;
+      }
     } else {
-      const guessed = classifyColumnHeader(header);
+      const guessed = classifyColumnHeader(rawHeader);
       // Avoid mapping two columns to the exact same canonical field unless user overrides
       if (guessed !== 'skip' && guessed !== 'linkComprobante' && usedFields.has(guessed)) {
         fieldKey = 'skip';
@@ -1341,12 +1504,15 @@ export async function inspectSheetSchema(
     }
 
     const dropdownOptions = dropdownMap.get(c) ?? [];
-    const autoProtected =
+    const protectedAsFormula =
       isFormulaCol ||
+      (overrides[c] === undefined && (isReminderOrLookupHeader || isLookupSampleCol));
+    const autoProtected =
+      protectedAsFormula ||
       fieldKey === 'linkComprobante' ||
       (fieldKey === 'skip' && overrides[c] === undefined);
 
-    const protectedReason: DetectedSheetColumn['protectedReason'] = isFormulaCol
+    const protectedReason: DetectedSheetColumn['protectedReason'] = protectedAsFormula
       ? 'formula'
       : fieldKey === 'linkComprobante'
         ? 'comprobante'
