@@ -403,6 +403,15 @@ export default function App() {
     return window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
   }, []);
 
+  const isMobileSpeechDevice = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return (
+      /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    );
+  }, []);
+
   const parsedQuota = useMemo(() => parseQuotaInput(rawQuota), [rawQuota]);
 
   const billingStatus = useMemo(() => {
@@ -1858,7 +1867,9 @@ export default function App() {
     try {
       const recognition = new speechRecognitionCtor();
       recognition.lang = 'es-CO';
-      recognition.continuous = true;
+      // En Android/iOS, continuous=true suele congelarse o duplicar palabras;
+      // continuous=false con reinicio rápido en onend mantiene escucha continua estable.
+      recognition.continuous = !isMobileSpeechDevice;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
       recognitionRef.current = recognition;
@@ -1958,20 +1969,36 @@ export default function App() {
           speechEngineRunningRef.current = false;
           setSpeechEngineStatus('blocked');
           setVoiceError(
-            `Reconocimiento detenido (${errCode}): el navegador bloqueó el micrófono o servicio de voz. Usa el pegado rápido de transcripción.`,
+            isMobileSpeechDevice
+              ? `El navegador bloqueó el micrófono (${errCode}). Toca el candado/ajustes del sitio, permite el micrófono (en iPhone activa Dictado) o usa el pegado rápido.`
+              : `El navegador bloqueó el micrófono o servicio de voz (${errCode}). Haz clic en el ícono de permisos junto a la URL, permite el micrófono o usa el pegado rápido.`,
           );
           stopSpeechRecognitionOnly(false);
+          stopAudioStreamAndMeter();
+          return;
+        }
+        // Silencio normal o cancelación benigna: NO aplicar backoff ni mostrar error.
+        if (errCode === 'no-speech') {
+          speechEngineRunningRef.current = false;
+          lastEngineStoppedAtRef.current = Date.now();
+          return;
+        }
+        if (errCode === 'aborted') {
+          speechEngineRunningRef.current = false;
+          lastEngineStoppedAtRef.current = Date.now();
           return;
         }
         speechEngineRunningRef.current = false;
         lastEngineStoppedAtRef.current = Date.now();
         if (errCode === 'network') {
           setVoiceError(
-            'Error de red en SpeechRecognition; reconectando automáticamente...',
+            'Error temporal de red en reconocimiento de voz; reconectando automáticamente...',
           );
         } else if (errCode === 'audio-capture') {
+          // Libera inmediatamente el medidor getUserMedia para ceder el micrófono en exclusiva a SpeechRecognition.
+          stopAudioStreamAndMeter();
           setVoiceError(
-            'Interrupción temporal del micrófono (audio-capture); reconectando automáticamente...',
+            'Liberando el micrófono para escucha exclusiva; reconectando...',
           );
         }
         if (isCallActiveRef.current && !callMutedRef.current && !fatalSpeechErrorRef.current) {
@@ -2015,7 +2042,7 @@ export default function App() {
           !callMutedRef.current &&
           !fatalSpeechErrorRef.current
         ) {
-          scheduleSpeechReconnect(300);
+          scheduleSpeechReconnect(isMobileSpeechDevice ? 150 : 250);
         }
       };
 
@@ -2039,10 +2066,77 @@ export default function App() {
     }
   };
 
-  const handleStartCall = async () => {
+  const startDesktopAudioMeter = async () => {
+    if (isMobileSpeechDevice || !navigator.mediaDevices?.getUserMedia) return;
+    if (!isCallActiveRef.current || fatalSpeechErrorRef.current) return;
+    try {
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch {
+        // Fallback sin restricciones para micrófonos USB o diademas que lanzan OverconstrainedError.
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+
+      if (!isCallActiveRef.current || fatalSpeechErrorRef.current) {
+        stream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore stop error
+          }
+        });
+        return;
+      }
+
+      mediaStreamRef.current = stream;
+      const AudioCtx = window.AudioContext ?? window.webkitAudioContext;
+      if (!AudioCtx) return;
+
+      const ctx = new AudioCtx();
+      audioContextRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      const dataArray = new Uint8Array(analyser.fftSize);
+
+      const updateMeter = () => {
+        if (!isCallActiveRef.current) return;
+        if (callMutedRef.current) {
+          setRmsLevel(0);
+        } else {
+          analyser.getByteTimeDomainData(dataArray);
+          let sumSq = 0;
+          for (let i = 0; i < dataArray.length; i += 1) {
+            const normSample = (dataArray[i] - 128) / 128;
+            sumSq += normSample * normSample;
+          }
+          const rms = Math.sqrt(sumSq / dataArray.length);
+          setRmsLevel(Math.min(100, Math.round(rms * 320)));
+        }
+        rafMeterRef.current = requestAnimationFrame(updateMeter);
+      };
+      rafMeterRef.current = requestAnimationFrame(updateMeter);
+    } catch {
+      // El medidor visual es opcional: nunca debe impedir la escucha por SpeechRecognition.
+    }
+  };
+
+  const handleStartCall = () => {
     setVoiceError(null);
     fatalSpeechErrorRef.current = false;
     callMutedRef.current = false;
+    consecutiveSpeechErrorsRef.current = 0;
     setCallMuted(false);
 
     if (
@@ -2052,97 +2146,47 @@ export default function App() {
       window.location.hostname !== '127.0.0.1'
     ) {
       setVoiceError(
-        'El micrófono continuo fue bloqueado porque esta página no está en HTTPS (contexto seguro). Usa el pegado rápido de transcripción para no frenar la llamada.',
+        'El micrófono continuo requiere HTTPS (contexto seguro). Abre la página desde https:// o usa el pegado rápido.',
       );
       return;
     }
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (!speechRecognitionCtor) {
       setVoiceError(
-        'navigator.mediaDevices.getUserMedia no está disponible en este navegador. Usa el pegado rápido de transcripción.',
+        isMobileSpeechDevice
+          ? 'Este navegador móvil no soporta escucha directa en español. Ábrela en Chrome (Android) o Safari (iPhone), o usa el pegado rápido.'
+          : 'Este navegador no soporta escucha directa (Web Speech API). Ábrela en Google Chrome o Microsoft Edge, o usa el pegado rápido.',
       );
       return;
     }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+    // Limpia solo el estado de transcripción/voz para no borrar contrato o datos ya escritos.
+    setVoiceTranscript('');
+    setLiveSpeechText('');
+    setCallTranscriptBuffer([]);
+    setArchivedTranscriptBuffer([]);
+    setDroppedArchiveCount(0);
+    setCallTurns([]);
+    pendingFinalTextRef.current = '';
+    pendingInterimTextRef.current = '';
+    lastSpeechConfidenceRef.current = null;
+    lastAppliedHashRef.current = '';
+    lastBufferedFinalNormRef.current = '';
+    recentFinalSegmentsRef.current = [];
+    processedFinalIndicesRef.current = new Set();
 
-      handleClear();
-      mediaStreamRef.current = stream;
-      callActiveRef.current = true;
-      isCallActiveRef.current = true;
-      setCallActive(true);
-      setSpeechEngineStatus(speechRecognitionCtor ? 'reconnecting' : 'blocked');
+    callActiveRef.current = true;
+    isCallActiveRef.current = true;
+    setCallActive(true);
+    setSpeechEngineStatus('reconnecting');
 
-      const AudioCtx = window.AudioContext ?? window.webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        audioContextRef.current = ctx;
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-        const dataArray = new Uint8Array(analyser.fftSize);
+    // Arranca SpeechRecognition de forma síncrona dentro del clic (requisito clave en iOS Safari y Android Chrome).
+    startContinuousSpeechRecognition();
+    startWatchdog();
 
-        const updateMeter = () => {
-          if (!isCallActiveRef.current) return;
-          if (callMutedRef.current) {
-            setRmsLevel(0);
-          } else {
-            analyser.getByteTimeDomainData(dataArray);
-            let sumSq = 0;
-            for (let i = 0; i < dataArray.length; i += 1) {
-              const normSample = (dataArray[i] - 128) / 128;
-              sumSq += normSample * normSample;
-            }
-            const rms = Math.sqrt(sumSq / dataArray.length);
-            setRmsLevel(Math.min(100, Math.round(rms * 320)));
-          }
-          rafMeterRef.current = requestAnimationFrame(updateMeter);
-        };
-        rafMeterRef.current = requestAnimationFrame(updateMeter);
-      }
-
-      if (!speechRecognitionCtor) {
-        setVoiceError(
-          'Audio del micrófono abierto, pero este navegador no soporta Web Speech API (es-CO). Usa el pegado rápido de transcripción para capturar turnos.',
-        );
-      } else {
-        startContinuousSpeechRecognition();
-        startWatchdog();
-      }
-    } catch (err) {
-      callActiveRef.current = false;
-      isCallActiveRef.current = false;
-      stopWatchdog();
-      setCallActive(false);
-      setSpeechEngineStatus('idle');
-      stopAudioStreamAndMeter();
-      const errName = err instanceof Error ? err.name : 'ErrorDesconocido';
-      const errMsg = err instanceof Error ? err.message : '';
-      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-        setVoiceError(
-          'Acceso al micrófono denegado (NotAllowedError). Habilita el permiso del micrófono en tu navegador o usa el pegado rápido de transcripción.',
-        );
-      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
-        setVoiceError(
-          'No se detectó ningún micrófono conectado (NotFoundError). Usa el pegado rápido de transcripción.',
-        );
-      } else if (errName === 'SecurityError') {
-        setVoiceError(
-          'Acceso bloqueado por HTTPS / política de seguridad (SecurityError). Usa el pegado rápido de transcripción.',
-        );
-      } else {
-        setVoiceError(
-          `No se pudo abrir el micrófono (${errName}${errMsg ? `: ${errMsg}` : ''}). Usa el pegado rápido de transcripción.`,
-        );
-      }
+    // En PC abre el medidor visual de nivel en segundo plano sin bloquear ni competir en celular.
+    if (!isMobileSpeechDevice) {
+      void startDesktopAudioMeter();
     }
   };
 

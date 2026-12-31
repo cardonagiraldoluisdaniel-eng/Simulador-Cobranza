@@ -5217,12 +5217,13 @@ export function buildPortableHtmlDocument(options?: PortableHtmlOptions): string
         if (!SpeechRecCtor || !callActive || callMuted || fatalSpeechErr) return;
         stopRecognitionOnly(false);
         processedFinals = {};
+        var isMobileVoice = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
         processedFinalKeys = [];
         try {
           var rec = new SpeechRecCtor();
           voiceRecognition = rec;
           rec.lang = 'es-CO';
-          rec.continuous = true;
+          rec.continuous = !isMobileVoice;
           rec.interimResults = true;
           rec.maxAlternatives = 1;
           rec.onstart = function () {
@@ -5291,22 +5292,31 @@ export function buildPortableHtmlDocument(options?: PortableHtmlOptions): string
               speechEngineRunning = false;
               speechEngineStatus = 'blocked';
               updateCallUi();
-              elVoiceError.textContent = 'Reconocimiento detenido (' + code + '): el navegador bloqueó el micrófono. Usa el pegado rápido de transcripción.';
+              elVoiceError.textContent = isMobileVoice
+                ? 'El navegador bloqueó el micrófono (' + code + '). Toca el candado/ajustes del sitio, permite el micrófono (en iPhone activa Dictado) o usa el pegado rápido.'
+                : 'El navegador bloqueó el micrófono (' + code + '). Haz clic en el ícono de permisos junto a la URL, permite el micrófono o usa el pegado rápido.';
               elVoiceError.classList.remove('hidden');
               stopRecognitionOnly(false);
+              stopStreamAndMeter();
+              return;
+            }
+            if (code === 'no-speech' || code === 'aborted') {
+              speechEngineRunning = false;
+              lastEngineStoppedAt = Date.now();
               return;
             }
             speechEngineRunning = false;
             lastEngineStoppedAt = Date.now();
             if (code === 'network') {
-              elVoiceError.textContent = 'Error de red en SpeechRecognition; reconectando automáticamente...';
+              elVoiceError.textContent = 'Error temporal de red en reconocimiento de voz; reconectando automáticamente...';
               elVoiceError.classList.remove('hidden');
             } else if (code === 'audio-capture') {
-              elVoiceError.textContent = 'Interrupción temporal del micrófono (audio-capture); reconectando automáticamente...';
+              stopStreamAndMeter();
+              elVoiceError.textContent = 'Liberando el micrófono para escucha exclusiva; reconectando...';
               elVoiceError.classList.remove('hidden');
             }
             if (callActive && !callMuted && !fatalSpeechErr) {
-              scheduleSpeechReconnect(300);
+              scheduleSpeechReconnect(350);
             }
           };
           rec.onend = function () {
@@ -5327,7 +5337,7 @@ export function buildPortableHtmlDocument(options?: PortableHtmlOptions): string
               processLiveSpeechChunk(trailing, conf, true);
             }
             if (callActive && !callMuted && !fatalSpeechErr) {
-              scheduleSpeechReconnect(300);
+              scheduleSpeechReconnect(isMobileVoice ? 150 : 250);
             }
           };
           speechEngineStatus = 'reconnecting';
@@ -5347,78 +5357,89 @@ export function buildPortableHtmlDocument(options?: PortableHtmlOptions): string
         }
       }
 
+      function startDesktopMeterOptional() {
+        var isMobile = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        if (isMobile || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+        navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        }).catch(function () {
+          return navigator.mediaDevices.getUserMedia({ audio: true });
+        }).then(function (stream) {
+          if (!callActive || fatalSpeechErr) {
+            stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+            return;
+          }
+          mediaStream = stream;
+          var AudioCtor = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtor) return;
+          audioCtx = new AudioCtor();
+          if (audioCtx.state === 'suspended' && audioCtx.resume) {
+            audioCtx.resume().catch(function () {});
+          }
+          var src = audioCtx.createMediaStreamSource(stream);
+          var analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          var buf = new Uint8Array(analyser.fftSize);
+          function stepMeter() {
+            if (!callActive) return;
+            if (callMuted) {
+              elCallRmsBar.style.width = '0%';
+              elCallRmsPct.textContent = '0%';
+            } else {
+              analyser.getByteTimeDomainData(buf);
+              var sum = 0;
+              for (var i = 0; i < buf.length; i++) {
+                var n = (buf[i] - 128) / 128;
+                sum += n * n;
+              }
+              var pct = Math.min(100, Math.round(Math.sqrt(sum / buf.length) * 320));
+              elCallRmsBar.style.width = Math.max(4, pct) + '%';
+              elCallRmsBar.style.background = pct > 65 ? '#059669' : (pct > 20 ? '#163a5f' : '#94a3b8');
+              elCallRmsPct.textContent = pct + '%';
+            }
+            rafMeterId = requestAnimationFrame(stepMeter);
+          }
+          rafMeterId = requestAnimationFrame(stepMeter);
+        }).catch(function () {
+          // Medidor visual opcional: no bloquear SpeechRecognition.
+        });
+      }
+
       elBtnCallStart.addEventListener('click', function () {
         elVoiceError.classList.add('hidden');
         fatalSpeechErr = false;
         callMuted = false;
+        var isMobile = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
         if (!window.isSecureContext && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
-          elVoiceError.textContent = 'El micrófono continuo fue bloqueado porque esta página no está en HTTPS (contexto seguro). Usa el pegado rápido de transcripción para no frenar la llamada.';
+          elVoiceError.textContent = 'El micrófono continuo requiere HTTPS (contexto seguro). Abre la página desde https:// o usa el pegado rápido.';
           elVoiceError.classList.remove('hidden');
           return;
         }
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          elVoiceError.textContent = 'navigator.mediaDevices.getUserMedia no está disponible en este navegador. Usa el pegado rápido de transcripción.';
+        if (!SpeechRecCtor) {
+          elVoiceError.textContent = isMobile
+            ? 'Este navegador móvil no soporta escucha directa en español. Ábrela en Chrome (Android) o Safari (iPhone), o usa el pegado rápido.'
+            : 'Este navegador no soporta escucha directa (Web Speech API). Ábrela en Chrome o Edge, o usa el pegado rápido.';
           elVoiceError.classList.remove('hidden');
           return;
         }
 
-        navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        }).then(function (stream) {
-          clearAll();
-          mediaStream = stream;
-          callActive = true;
-          speechEngineStatus = SpeechRecCtor ? 'reconnecting' : 'blocked';
-          updateCallUi();
+        pendingFinalTxt = '';
+        pendingInterimTxt = '';
+        lastSpeechConf = null;
+        processedFinals = {};
+        processedFinalKeys = [];
+        elCallLiveCaption.classList.add('hidden');
+        elCallLiveCaption.textContent = '';
 
-          var AudioCtor = window.AudioContext || window.webkitAudioContext;
-          if (AudioCtor) {
-            audioCtx = new AudioCtor();
-            var src = audioCtx.createMediaStreamSource(stream);
-            var analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 256;
-            src.connect(analyser);
-            var buf = new Uint8Array(analyser.fftSize);
-            function stepMeter() {
-              if (!callActive) return;
-              if (callMuted) {
-                elCallRmsBar.style.width = '0%';
-                elCallRmsPct.textContent = '0%';
-              } else {
-                analyser.getByteTimeDomainData(buf);
-                var sum = 0;
-                for (var i = 0; i < buf.length; i++) {
-                  var n = (buf[i] - 128) / 128;
-                  sum += n * n;
-                }
-                var pct = Math.min(100, Math.round(Math.sqrt(sum / buf.length) * 320));
-                elCallRmsBar.style.width = Math.max(4, pct) + '%';
-                elCallRmsBar.style.background = pct > 65 ? '#059669' : (pct > 20 ? '#163a5f' : '#94a3b8');
-                elCallRmsPct.textContent = pct + '%';
-              }
-              rafMeterId = requestAnimationFrame(stepMeter);
-            }
-            rafMeterId = requestAnimationFrame(stepMeter);
-          }
+        callActive = true;
+        speechEngineStatus = 'reconnecting';
+        updateCallUi();
 
-          if (!SpeechRecCtor) {
-            elVoiceError.textContent = 'Audio del micrófono abierto, pero este navegador no soporta Web Speech API (es-CO). Usa el pegado rápido de transcripción.';
-            elVoiceError.classList.remove('hidden');
-          } else {
-            startContinuousSpeech();
-            startWatchdog();
-          }
-        }).catch(function (err) {
-          callActive = false;
-          speechEngineStatus = 'idle';
-          stopWatchdog();
-          stopStreamAndMeter();
-          updateCallUi();
-          var errN = err && err.name ? err.name : 'ErrorDesconocido';
-          elVoiceError.textContent = 'No se pudo abrir el micrófono (' + errN + '). Verifica permisos o HTTPS y usa el pegado rápido de transcripción.';
-          elVoiceError.classList.remove('hidden');
-        });
+        startContinuousSpeech();
+        startWatchdog();
+        startDesktopMeterOptional();
       });
 
       elBtnCallHangup.addEventListener('click', function () {
