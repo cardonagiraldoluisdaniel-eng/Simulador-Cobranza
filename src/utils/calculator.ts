@@ -1596,6 +1596,7 @@ function extractNumberCandidatesWithPositions(
           origBeforeContext,
         ) ||
         /\b(?:cuotas?|mes(?:es)?)\s+(?:de|a|por)\s*$/.test(origBeforeContext) ||
+        /(?:^|[,.;]\s*)cuota\s+\$?\s*$/.test(origBeforeContext) ||
         /^\s*(?:mensual(?:es|mente)?|cada\s+(?:cuota|mes)|por\s+(?:cuota|mes)|de\s+cuota(?:\s+mensual)?|la\s+cuota|es\s+la\s+cuota)\b/.test(
           origAfterContext,
         );
@@ -1745,9 +1746,12 @@ export function parseVoiceCalculatorCommand(
   const hasExplicitQuotaCorrection =
     hasExplicitCorrectionVerb ||
     (!isAnnualIncrementScriptQuote &&
-      /\b(?:(?:el\s+)?valor\s+de\s+(?:la|su|las|sus)\s+cuotas?(?:\s+(?:actual|mensual|es|era|son|quedo|queda|de))?|(?:la|su|las|sus)\s+cuotas?\s+(?:es|era|son|real|correcta|de|(?:quedo|queda)\s+en)|cuotas?\s+(?:actual|mensual|base)\s+(?:de|es|son|(?:quedo|queda)\s+en)|paga\s+mensual(?:mente)?|mensualmente\s+paga|pago\s+mensual)\b/.test(
+      (/\b(?:(?:el\s+)?valor\s+de\s+(?:la|su|las|sus)\s+cuotas?(?:\s+(?:actual|mensual|es|era|son|quedo|queda|de))?|(?:la|su|las|sus)\s+cuotas?\s+(?:es|era|son|real|correcta|de|(?:quedo|queda)\s+en)|cuotas?\s+(?:actual|mensual|base)\s+(?:de|es|son|(?:quedo|queda)\s+en)|paga\s+mensual(?:mente)?|mensualmente\s+paga|pago\s+mensual)\b/.test(
         normalized,
-      ));
+      ) ||
+        /(?:^|[,.;]\s*)cuota\s+(?:de\s+|por\s+)?\$?\s*(?:\d|[a-z]+(?:\s+y\s+[a-z]+)?\s+mil)\b/.test(
+          normalized,
+        )));
   const hasPaymentTotalPhrase =
     /\b(?:pagaria|pagarian|total\s+a\s+pagar|valor\s+a\s+pagar|monto\s+a\s+pagar|valor\s+total|monto\s+total|le\s+quedaria\s+en|me\s+quedaria\s+en|nos\s+quedaria\s+en|le\s+queda\s+en|le\s+saldria\s+en|le\s+sale\s+en|toca(?:ria)?\s+pagar|tendria\s+que\s+pagar|cancelaria)\b/.test(
       normalized,

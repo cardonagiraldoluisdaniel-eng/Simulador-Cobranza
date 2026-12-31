@@ -5425,6 +5425,15 @@ export function buildPortableHtmlDocument(options?: PortableHtmlOptions): string
           return;
         }
 
+        elQuota.value = '';
+        elDate.value = '';
+        elMonths.value = '1';
+        currentDiscount = 0;
+        callPaymentChannel = null;
+        callAnchor = {};
+        recentFinalSegments = [];
+        lastAppliedHash = '';
+        lastBufferedFinalNorm = '';
         pendingFinalTxt = '';
         pendingInterimTxt = '';
         lastSpeechConf = null;

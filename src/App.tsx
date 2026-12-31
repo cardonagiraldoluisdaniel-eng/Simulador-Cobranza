@@ -345,6 +345,7 @@ export default function App() {
   const [autoApplyInCall, setAutoApplyInCall] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [liveSpeechText, setLiveSpeechText] = useState('');
+  const [lastRawHeardText, setLastRawHeardText] = useState('');
   const [callTranscriptBuffer, setCallTranscriptBuffer] = useState<string[]>([]);
   const [archivedTranscriptBuffer, setArchivedTranscriptBuffer] = useState<string[]>([]);
   const [droppedArchiveCount, setDroppedArchiveCount] = useState(0);
@@ -1945,6 +1946,7 @@ export default function App() {
             lastSpeechConfidenceRef.current;
           pendingFinalTextRef.current = '';
           if (combinedFinal) {
+            setLastRawHeardText(combinedFinal);
             processLiveTranscriptRef.current(combinedFinal, finalConf, true);
           }
         }
@@ -2160,9 +2162,29 @@ export default function App() {
       return;
     }
 
-    // Limpia solo el estado de transcripción/voz para no borrar contrato o datos ya escritos.
+    // Limpia el estado de cálculo/voz previo para que el micrófono acepte de inmediato
+    // nuevos valores y fechas sin bloquearse por valores antiguos, conservando contrato/cliente/teléfono.
+    const freshAnchor: VoicePreviousCallState = {
+      currentAmount: null,
+      coveredUntilIso: null,
+      totalMonths: 1,
+      discountPercent: 0,
+      objectionType: 'origin',
+      paymentChannel: null,
+      grandTotal: null,
+      newQuotaUnit: null,
+      paidThroughIso: null,
+    };
+    callAnchorRef.current = freshAnchor;
+    previousCallStateRef.current = freshAnchor;
+    setRawQuota('');
+    setCoveredUntilDate('');
+    setTotalMonthsInput('1');
+    setDiscountPercent(0);
+    setPaymentChannel(null);
     setVoiceTranscript('');
     setLiveSpeechText('');
+    setLastRawHeardText('');
     setCallTranscriptBuffer([]);
     setArchivedTranscriptBuffer([]);
     setDroppedArchiveCount(0);
@@ -2815,6 +2837,7 @@ export default function App() {
     setIncrementModalOpen(false);
     setVoiceTranscript('');
     setLiveSpeechText('');
+    setLastRawHeardText('');
     setCallTranscriptBuffer([]);
     setArchivedTranscriptBuffer([]);
     setDroppedArchiveCount(0);
@@ -3882,6 +3905,10 @@ export default function App() {
                           </span>
                         )}
                       </div>
+                    ) : lastRawHeardText ? (
+                      <p className="text-xs text-slate-700 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 truncate max-w-full">
+                        Oído: “{lastRawHeardText}” — di un valor (ej. “38 mil hasta el 10 de octubre”)
+                      </p>
                     ) : (
                       <p className="text-xs text-slate-500 truncate">
                         Escucha continua en español lista; solo verás alertas si existe ambigüedad real.
